@@ -80,6 +80,15 @@
   .acts button { min-height: 44px; padding: 0 18px; border: 0; border-radius: 8px; background: var(--today); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
   .acts button[value="save"] { background: #c8323c; color: #fff; }
 
+  .acts #edDelete { margin-right: auto; padding: 0 12px; background: none; color: var(--mark); }
+
+  #toast {
+    position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 8; width: max-content; max-width: calc(100vw - 32px);
+    display: flex; align-items: center; gap: 4px; padding: 2px 4px 2px 16px; border-radius: 10px; background: var(--ink); color: var(--bg); font-size: 15px;
+  }
+  #toast[hidden] { display: none; }
+  #toast button { min-height: 44px; padding: 0 12px; flex: none; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+
   section { padding: 20px 4px 0; }
   h2 { font-size: 18px; font-weight: 700; padding-bottom: 6px; }
   ul { list-style: none; padding: 0; }
@@ -99,7 +108,7 @@
     .cls { height: 84px; font-size: 16px; border-radius: 8px; }
     .cls small { font-size: 14px; }
   }
-  @media print { section, .help { display: none; } .on { background: none; } .cls { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
+  @media print { section, .help, #toast { display: none; } .on { background: none; } .cls { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
 </style>
 </head>
 <body>
@@ -111,7 +120,7 @@
     <tbody id="grid"></tbody>
   </table>
   <div class="help">
-    <span>눌러서 수정, <span id="how">길게 눌러</span> 끌어서 이동</span>
+    <span>눌러서 수정·삭제, <span id="how">길게 눌러</span> 끌어서 이동</span>
     <button id="reset" type="button" hidden>처음 상태로</button>
   </div>
   <section aria-live="polite">
@@ -130,11 +139,14 @@
       <label>시간 <select id="edSlot"></select></label>
     </div>
     <div class="acts">
+      <button type="button" id="edDelete">삭제</button>
       <button type="button" id="edCancel">취소</button>
       <button value="save">저장</button>
     </div>
   </form>
 </dialog>
+
+<div id="toast" role="status" hidden><span id="toastText"></span><button type="button" id="undo">되돌리기</button></div>
 
 <script>
 // ───────── 기본 시간표 (여기를 고치면 모두에게 바뀝니다) ─────────
@@ -184,7 +196,7 @@ const classes = () => Object.entries(base).map(([id, c]) => {
   if (edits[id]?.name) m.todo = false;
   m.hue = HUES[m.name] ?? HUES[c.name] ?? 120;
   return m;
-});
+}).filter(c => !c.gone);
 const at = (day, slot) => classes().filter(c => c.day === day && c.slot === slot);
 function change(id, values) {
   const e = { ...edits[id], ...values };
@@ -200,6 +212,7 @@ function move(id, day, slot) {
   there.forEach(o => change(o.id, { day: c.day, slot: c.slot }));
 }
 function save() {
+  hideToast();
   try {
     if (Object.keys(edits).length) localStorage.setItem(KEY, JSON.stringify(edits));
     else localStorage.removeItem(KEY);
@@ -272,6 +285,20 @@ $("grid").addEventListener("click", e => {
 });
 $("edName").oninput = () => $("edName").setCustomValidity($("edName").value.trim() ? "" : "과목명을 적어 주세요");
 $("edCancel").onclick = () => editor.close();
+$("edDelete").onclick = () => { editor.close(); remove(editing); };
+
+let beforeDelete = null, toastTimer;
+function hideToast() { clearTimeout(toastTimer); $("toast").hidden = true; }
+function remove(id) {
+  const c = classes().find(c => c.id === id);
+  beforeDelete = structuredClone(edits);
+  change(id, { gone: true });
+  save();
+  $("toastText").textContent = c.todo ? "수업을 삭제했어요" : `${[c.name, c.sub].filter(Boolean).join(" ")} 삭제했어요`;
+  $("toast").hidden = false;
+  toastTimer = setTimeout(hideToast, 8000);
+}
+$("undo").onclick = () => { edits = beforeDelete; save(); };
 editor.addEventListener("click", e => { if (e.target === editor) editor.close(); });
 editor.addEventListener("close", () => {
   const id = editing;
