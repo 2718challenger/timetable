@@ -43,13 +43,44 @@
   .on { background: var(--today); }
   .cls {
     height: 70px; border-radius: 6px; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    text-align: center; font-size: 12px; font-weight: 700; line-height: 1.3; letter-spacing: -.03em;
+    text-align: center; font: inherit; font-size: 12px; font-weight: 700; line-height: 1.3; letter-spacing: -.03em;
+    width: 100%; padding: 0; border: 0; overflow: hidden; overflow-wrap: anywhere; cursor: grab;
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation;
     background: oklch(var(--l) var(--c) var(--h)); color: oklch(var(--tl) var(--tc) var(--h));
   }
   .cls small { font-size: 11px; font-weight: 500; }
+  .cls + .cls { margin-top: 4px; }
+  .cls.lift { opacity: .3; }
+  .cls.ghost {
+    position: fixed; left: 0; top: 0; z-index: 9; margin: 0; pointer-events: none; opacity: .95;
+    box-shadow: 0 8px 24px rgb(0 0 0 / .3);
+  }
+  td.drop { outline: 2px solid var(--mark); outline-offset: -2px; border-radius: 8px; }
+  body.dragging, body.dragging * { cursor: grabbing; }
   .cls.todo { background: none; border: 1.5px dashed var(--muted); color: var(--muted); }
 
-  section { padding: 28px 4px 0; }
+  .help { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; min-height: 44px; padding: 4px 4px 0; font-size: 13px; color: var(--muted); }
+  .help button { min-height: 44px; border: 0; background: none; color: var(--mark); font: inherit; font-weight: 600; cursor: pointer; }
+  .help button[hidden] { display: none; }
+
+  dialog {
+    margin: auto; width: min(400px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--line); border-radius: 14px;
+    background: var(--bg); color: var(--ink);
+  }
+  dialog::backdrop { background: rgb(0 0 0 / .45); }
+  dialog h2 { padding-bottom: 12px; }
+  dialog label { display: block; font-size: 14px; color: var(--muted); padding-bottom: 12px; }
+  dialog input, dialog select {
+    display: block; width: 100%; height: 46px; margin-top: 4px; padding: 0 12px; border: 1px solid var(--muted); border-radius: 8px;
+    background: var(--bg); color: var(--ink); font: inherit; font-size: 16px;
+  }
+  dialog :is(input, select):focus-visible { outline: 2px solid var(--mark); outline-offset: 0; border-color: transparent; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .acts { display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px; }
+  .acts button { min-height: 44px; padding: 0 18px; border: 0; border-radius: 8px; background: var(--today); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
+  .acts button[value="save"] { background: #c8323c; color: #fff; }
+
+  section { padding: 20px 4px 0; }
   h2 { font-size: 18px; font-weight: 700; padding-bottom: 6px; }
   ul { list-style: none; padding: 0; }
   li { display: grid; grid-template-columns: 112px 1fr; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); font-size: 16px; }
@@ -68,7 +99,7 @@
     .cls { height: 84px; font-size: 16px; border-radius: 8px; }
     .cls small { font-size: 14px; }
   }
-  @media print { section { display: none; } .on { background: none; } .cls { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
+  @media print { section, .help { display: none; } .on { background: none; } .cls { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
 </style>
 </head>
 <body>
@@ -79,14 +110,34 @@
     <thead><tr id="days"></tr></thead>
     <tbody id="grid"></tbody>
   </table>
+  <div class="help">
+    <span>눌러서 수정, <span id="how">길게 눌러</span> 끌어서 이동</span>
+    <button id="reset" type="button" hidden>처음 상태로</button>
+  </div>
   <section aria-live="polite">
     <h2 id="dayName"></h2>
     <ul id="dayList"></ul>
   </section>
 </main>
 
+<dialog id="editor" aria-labelledby="edTitle">
+  <form method="dialog" autocomplete="off">
+    <h2 id="edTitle">수업 수정</h2>
+    <label>과목명 <input id="edName" maxlength="20" required></label>
+    <label>작은 글씨 (선택) <input id="edSub" maxlength="20"></label>
+    <div class="two">
+      <label>요일 <select id="edDay"></select></label>
+      <label>시간 <select id="edSlot"></select></label>
+    </div>
+    <div class="acts">
+      <button type="button" id="edCancel">취소</button>
+      <button value="save">저장</button>
+    </div>
+  </form>
+</dialog>
+
 <script>
-// ───────── 여기만 고치면 시간표가 바뀝니다 ─────────
+// ───────── 기본 시간표 (여기를 고치면 모두에게 바뀝니다) ─────────
 // day: 요일, slot: 몇 번째 시간(0부터), name: 이름, sub: 작은 글씨, note: 아래 목록에 나오는 메모
 const SLOTS = [["9:30", "12:30"], ["1:00", "4:00"], ["4:00", "7:00"], ["7:00", "10:00"]];
 const CLASSES = [
@@ -117,6 +168,44 @@ const el = (tag, cls, text) => {
   return e;
 };
 const short = t => t.replace(":00", "");
+
+// 화면에서 고친 내용은 기본 시간표와 다른 부분만 이 브라우저에 저장한다.
+const KEY = "timetable-edits-v1";
+const base = Object.fromEntries(CLASSES.map(c => [c.day + c.slot, c]));
+let edits = {};
+try {
+  const saved = JSON.parse(localStorage.getItem(KEY)) || {};
+  for (const [id, e] of Object.entries(saved)) {
+    if (base[id] && (!e.day || DAYS.includes(e.day)) && (e.slot === undefined || SLOTS[e.slot])) edits[id] = e;
+  }
+} catch {}
+const classes = () => Object.entries(base).map(([id, c]) => {
+  const m = { sub: "", ...c, ...edits[id], id };
+  if (edits[id]?.name) m.todo = false;
+  m.hue = HUES[m.name] ?? HUES[c.name] ?? 120;
+  return m;
+});
+const at = (day, slot) => classes().filter(c => c.day === day && c.slot === slot);
+function change(id, values) {
+  const e = { ...edits[id], ...values };
+  for (const k in e) if (e[k] === (base[id][k] ?? "")) delete e[k];
+  if (Object.keys(e).length) edits[id] = e; else delete edits[id];
+}
+// 이미 수업이 있는 칸으로 옮기면 서로 자리를 바꾼다.
+function move(id, day, slot) {
+  const c = classes().find(c => c.id === id);
+  if (c.day === day && c.slot === slot) return;
+  const there = at(day, slot);
+  change(id, { day, slot });
+  there.forEach(o => change(o.id, { day: c.day, slot: c.slot }));
+}
+function save() {
+  try {
+    if (Object.keys(edits).length) localStorage.setItem(KEY, JSON.stringify(edits));
+    else localStorage.removeItem(KEY);
+  } catch {}
+  draw();
+}
 let selected = DAYS[(new Date().getDay() + 6) % 7];
 
 function draw() {
@@ -136,10 +225,13 @@ function draw() {
     th.append(short(from) + "–", document.createElement("wbr"), short(to));
     tr.append(th, ...DAYS.map(d => {
       const td = el("td", d === selected ? "on" : "");
-      const c = CLASSES.find(c => c.day === d && c.slot === i);
-      if (c) {
-        const box = el("div", "cls" + (c.todo ? " todo" : ""), c.name);
-        box.style.setProperty("--h", HUES[c.name] ?? 250);
+      td.dataset.day = d;
+      td.dataset.slot = i;
+      for (const c of at(d, i)) {
+        const box = el("button", "cls" + (c.todo ? " todo" : ""), c.name);
+        box.type = "button";
+        box.dataset.id = c.id;
+        box.style.setProperty("--h", c.hue);
         if (c.sub) box.append(el("small", "", c.sub));
         td.append(box);
       }
@@ -149,7 +241,7 @@ function draw() {
   }));
 
   $("dayName").textContent = selected + "요일";
-  const list = CLASSES.filter(c => c.day === selected).sort((a, b) => a.slot - b.slot);
+  const list = classes().filter(c => c.day === selected).sort((a, b) => a.slot - b.slot);
   $("dayList").replaceChildren(...(list.length ? list.map(c => {
     const li = el("li"), body = el("div");
     body.append(el("b", "", [c.name, c.sub].filter(Boolean).join(" ")));
@@ -157,7 +249,110 @@ function draw() {
     li.append(el("time", "", SLOTS[c.slot].join("–")), body);
     return li;
   }) : [el("li", "", "수업 없음")]));
+  $("reset").hidden = !Object.keys(edits).length;
 }
+
+// ── 눌러서 수정 ──
+const editor = $("editor");
+let editing = null;
+$("edDay").append(...DAYS.map(d => new Option(d + "요일", d)));
+$("edSlot").append(...SLOTS.map((s, i) => new Option(s.join("–"), i)));
+$("grid").addEventListener("click", e => {
+  const box = e.target.closest(".cls");
+  if (!box || justDragged) return;
+  const c = classes().find(c => c.id === box.dataset.id);
+  editing = c.id;
+  $("edName").value = c.todo ? "" : c.name;
+  $("edSub").value = c.todo ? "" : c.sub;
+  $("edDay").value = c.day;
+  $("edSlot").value = c.slot;
+  editor.returnValue = "";
+  editor.showModal();
+  $("edName").select();
+});
+$("edName").oninput = () => $("edName").setCustomValidity($("edName").value.trim() ? "" : "과목명을 적어 주세요");
+$("edCancel").onclick = () => editor.close();
+editor.addEventListener("click", e => { if (e.target === editor) editor.close(); });
+editor.addEventListener("close", () => {
+  const id = editing;
+  if (editor.returnValue === "save") {
+    change(id, { name: $("edName").value.trim(), sub: $("edSub").value.trim() });
+    move(id, $("edDay").value, +$("edSlot").value);
+    save();
+  }
+  document.querySelector(`[data-id="${id}"]`)?.focus({ preventScroll: true });
+});
+$("reset").onclick = () => {
+  if (confirm("고친 내용을 모두 지우고 처음 시간표로 되돌릴까요?")) { edits = {}; save(); }
+};
+
+// ── 끌어서 이동 (마우스는 바로, 터치는 길게 눌러서) ──
+let drag = null, justDragged = false;
+if (!matchMedia("(pointer: coarse)").matches) $("how").textContent = "";
+function lift() {
+  const b = drag.box.getBoundingClientRect(), g = drag.box.cloneNode(true);
+  g.classList.add("ghost");
+  g.removeAttribute("data-id");
+  g.style.width = b.width + "px";
+  g.style.height = b.height + "px";
+  drag.dx = drag.x - b.left;
+  drag.dy = drag.y - b.top;
+  drag.ghost = g;
+  drag.box.classList.add("lift");
+  document.body.append(g);
+  document.body.classList.add("dragging");
+  navigator.vibrate?.(15);
+  follow();
+}
+function follow() {
+  drag.ghost.style.transform = `translate(${drag.x - drag.dx}px, ${drag.y - drag.dy}px) scale(1.06)`;
+  const td = document.elementFromPoint(drag.x, drag.y)?.closest("td[data-day]") || null;
+  if (td === drag.over) return;
+  drag.over?.classList.remove("drop");
+  td?.classList.add("drop");
+  drag.over = td;
+}
+function finish(drop) {
+  if (!drag) return;
+  const { timer, ghost, box, over } = drag;
+  clearTimeout(timer);
+  drag = null;
+  if (!ghost) return;
+  ghost.remove();
+  box.classList.remove("lift");
+  over?.classList.remove("drop");
+  document.body.classList.remove("dragging");
+  justDragged = true;
+  setTimeout(() => justDragged = false, 50);
+  if (drop && over) { move(box.dataset.id, over.dataset.day, +over.dataset.slot); save(); }
+}
+$("grid").addEventListener("pointerdown", e => {
+  const box = e.target.closest(".cls");
+  if (!box || !e.isPrimary || e.button) return;
+  finish(false);
+  drag = { box, pointer: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, touch: e.pointerType !== "mouse" };
+  if (drag.touch) drag.timer = setTimeout(lift, 250);
+});
+addEventListener("pointermove", e => {
+  if (!drag || e.pointerId !== drag.pointer) return;
+  drag.x = e.clientX;
+  drag.y = e.clientY;
+  if (!drag.ghost) {
+    const far = Math.hypot(drag.x - drag.sx, drag.y - drag.sy);
+    if (drag.touch) { if (far > 10) finish(false); return; }
+    if (far < 5) return;
+    lift();
+  }
+  if (drag.y < 40) scrollBy(0, -10);
+  if (drag.y > innerHeight - 40) scrollBy(0, 10);
+  follow();
+});
+addEventListener("pointerup", e => { if (drag?.pointer === e.pointerId) finish(true); });
+addEventListener("pointercancel", e => { if (drag?.pointer === e.pointerId) finish(false); });
+addEventListener("keydown", e => { if (e.key === "Escape") finish(false); });
+$("grid").addEventListener("touchmove", e => { if (drag?.ghost) e.preventDefault(); }, { passive: false });
+$("grid").addEventListener("contextmenu", e => { if (e.target.closest(".cls") && matchMedia("(pointer: coarse)").matches) e.preventDefault(); });
+
 draw();
 </script>
 </body>
