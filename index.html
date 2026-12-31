@@ -109,9 +109,10 @@
 
   #toast {
     position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 8; width: max-content; max-width: calc(100vw - 32px);
-    display: flex; align-items: center; gap: 4px; padding: 2px 4px 2px 16px; border-radius: 10px; background: var(--ink); color: var(--bg); font-size: 15px;
+    display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 2px 4px 2px 16px; border-radius: 10px; background: var(--ink); color: var(--bg); font-size: 15px;
   }
-  #toast[hidden] { display: none; }
+  #toast[hidden], #toast [hidden] { display: none; }
+  #toastText { padding-right: 12px; }
   #toast button { min-height: 44px; padding: 0 12px; flex: none; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 
   section { padding: 20px 4px 0; }
@@ -147,6 +148,7 @@
   </table>
   <div class="help">
     <button id="addBtn" type="button">+ 과목 추가</button>
+    <button id="shareBtn" type="button">링크 복사</button>
     <button id="reset" type="button" hidden>처음 상태로</button>
     <p>과목을 누르면 수정, <span id="how">길게 눌러</span> 끌면 이동, 빈칸을 누르면 추가</p>
   </div>
@@ -224,14 +226,23 @@ const short = t => t.replace(":00", "");
 // 화면에서 고친 내용은 기본 시간표와 다른 부분만 이 브라우저에 저장한다.
 const KEY = "timetable-edits-v1";
 const base = Object.fromEntries(CLASSES.map(c => [c.day + c.slot, c]));
-let edits = {};
-try {
-  const saved = JSON.parse(localStorage.getItem(KEY)) || {};
-  for (const [id, e] of Object.entries(saved)) {
-    if (!base[id] && !(id[0] === "+" && typeof e.name === "string" && e.day && SLOTS[e.slot])) continue;
-    if ((!e.day || DAYS.includes(e.day)) && (e.slot === undefined || SLOTS[e.slot])) edits[id] = e;
+function clean(raw) {
+  const out = {};
+  for (const [id, e] of Object.entries(raw && typeof raw === "object" ? raw : {})) {
+    if (!e || typeof e !== "object" || !(Object.hasOwn(base, id) || /^\+[a-z0-9]{1,20}$/.test(id))) continue;
+    const v = {};
+    if (typeof e.name === "string" && e.name.trim()) v.name = e.name.slice(0, 20);
+    if (typeof e.sub === "string") v.sub = e.sub.slice(0, 20);
+    if (DAYS.includes(e.day)) v.day = e.day;
+    if (Number.isInteger(e.slot) && SLOTS[e.slot]) v.slot = e.slot;
+    if (typeof e.color === "string" && Object.hasOwn(COLORS, e.color)) v.color = e.color;
+    if (e.gone === true) v.gone = true;
+    if (Object.hasOwn(base, id) ? Object.keys(v).length : v.name && v.day && v.slot !== undefined) out[id] = v;
   }
-} catch {}
+  return out;
+}
+let edits = {};
+try { edits = clean(JSON.parse(localStorage.getItem(KEY))); } catch {}
 // 직접 추가한 과목은 id가 "+"로 시작하고, 내용 전체를 edits에 담는다.
 const classes = () => [...Object.entries(base), ...Object.keys(edits).filter(id => !base[id]).map(id => [id, edits[id]])].map(([id, c]) => {
   const m = { sub: "", ...c, ...edits[id], id };
@@ -388,18 +399,25 @@ $("edName").oninput = () => $("edName").setCustomValidity($("edName").value.trim
 $("edCancel").onclick = () => editor.close();
 $("edDelete").onclick = () => { editor.close(); remove(editing); };
 
-let beforeDelete = null, toastTimer;
+let before = null, toastTimer;
 function hideToast() { clearTimeout(toastTimer); $("toast").hidden = true; }
+function toast(text, undoTo) {
+  clearTimeout(toastTimer);
+  before = undoTo;
+  $("toastText").textContent = text;
+  $("undo").hidden = !undoTo;
+  $("toast").hidden = false;
+  toastTimer = setTimeout(hideToast, undoTo ? 8000 : 5000);
+}
+const snapshot = () => ({ edits: structuredClone(edits), title });
 function remove(id) {
   const c = classes().find(c => c.id === id);
-  beforeDelete = structuredClone(edits);
+  const old = snapshot();
   change(id, { gone: true });
   save();
-  $("toastText").textContent = c.todo ? "수업을 삭제했어요" : `${[c.name, c.sub].filter(Boolean).join(" ")} 삭제했어요`;
-  $("toast").hidden = false;
-  toastTimer = setTimeout(hideToast, 8000);
+  toast(c.todo ? "수업을 삭제했어요" : `${[c.name, c.sub].filter(Boolean).join(" ")} 삭제했어요`, old);
 }
-$("undo").onclick = () => { edits = beforeDelete; save(); };
+$("undo").onclick = () => { edits = before.edits; setTitle(before.title); save(); };
 editor.addEventListener("click", e => { if (e.target === editor) editor.close(); });
 editor.addEventListener("close", () => {
   let id = editing;
@@ -435,6 +453,36 @@ $("titleBtn").onclick = () => {
 $("tiCancel").onclick = () => titleEditor.close();
 titleEditor.addEventListener("click", e => { if (e.target === titleEditor) titleEditor.close(); });
 titleEditor.addEventListener("close", () => { if (titleEditor.returnValue === "save") setTitle($("tiName").value.trim()); });
+
+// ── 링크로 옮기기: 고친 내용을 주소의 # 뒤에 담는다 (서버로는 전송되지 않는다) ──
+const pack = v => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(v)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const unpack = t => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(t.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0))));
+$("shareBtn").onclick = async () => {
+  const link = location.href.split("#")[0] + "#t=" + pack({ title, edits });
+  try {
+    await navigator.clipboard.writeText(link);
+    toast("링크를 복사했어요. 다른 기기에서 열어 보세요.");
+  } catch { prompt("이 링크를 복사하세요", link); }
+};
+function openLink() {
+  if (!location.hash.startsWith("#t=")) return;
+  const code = location.hash.slice(3);
+  history.replaceState(null, "", location.pathname + location.search);
+  let got;
+  try {
+    const v = unpack(code);
+    got = { edits: clean(v.edits), title: typeof v.title === "string" && v.title.trim() ? v.title.slice(0, 40) : baseTitle };
+  } catch { toast("링크가 잘려서 시간표를 불러오지 못했어요."); return; }
+  const old = snapshot(), same = JSON.stringify(got.edits) === JSON.stringify(edits) && got.title === title;
+  if (same) return;
+  const mine = Object.keys(edits).length || title !== baseTitle;
+  if (mine && !confirm("이 기기에서 고친 시간표를 링크에 담긴 시간표로 바꿀까요?")) return;
+  edits = got.edits;
+  setTitle(got.title);
+  save();
+  toast("링크의 시간표를 불러왔어요.", old);
+}
+addEventListener("hashchange", openLink);
 
 // ── 끌어서 이동 (마우스는 바로, 터치는 길게 눌러서) ──
 let drag = null, justDragged = false;
@@ -504,6 +552,7 @@ $("grid").addEventListener("touchmove", e => { if (drag?.ghost) e.preventDefault
 $("grid").addEventListener("contextmenu", e => { if (e.target.closest(".cls") && matchMedia("(pointer: coarse)").matches) e.preventDefault(); });
 
 draw();
+openLink();
 </script>
 </body>
 </html>
