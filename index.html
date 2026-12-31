@@ -28,6 +28,12 @@
   main { max-width: 960px; margin: 0 auto; }
   h1 { font-size: 24px; font-weight: 800; letter-spacing: -.02em; padding: 0 4px 16px; }
 
+  h1 button {
+    border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: left; padding: 4px; margin: -4px;
+    border-radius: 8px; cursor: pointer; overflow-wrap: anywhere;
+  }
+  h1 svg { width: .62em; height: .62em; margin-left: .35em; color: var(--muted); }
+
   table { width: 100%; border-collapse: collapse; table-layout: fixed; }
   col.time { width: 38px; }
   th, td { border-bottom: 1px solid var(--line); padding: 2px; }
@@ -56,12 +62,21 @@
     position: fixed; left: 0; top: 0; z-index: 9; margin: 0; pointer-events: none; opacity: .95;
     box-shadow: 0 8px 24px rgb(0 0 0 / .3);
   }
+  .add {
+    display: block; width: 100%; height: 70px; border: 0; border-radius: 6px; background: none; color: transparent;
+    font: inherit; font-size: 22px; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+  }
+  .add:active { background: var(--line); color: var(--muted); }
+  @media (hover: hover) { body:not(.dragging) .add:hover { background: var(--today); color: var(--muted); } }
   td.drop { outline: 2px solid var(--mark); outline-offset: -2px; border-radius: 8px; }
   body.dragging, body.dragging * { cursor: grabbing; }
   .cls.todo { background: none; border: 1.5px dashed var(--muted); color: var(--muted); }
 
-  .help { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; min-height: 44px; padding: 4px 4px 0; font-size: 13px; color: var(--muted); }
+  .help { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; padding: 4px 4px 0; font-size: 13px; color: var(--muted); }
   .help button { min-height: 44px; border: 0; background: none; color: var(--mark); font: inherit; font-weight: 600; cursor: pointer; }
+  .help #addBtn { font-size: 15px; font-weight: 700; }
+  .help button { font-size: 14px; padding: 0; }
+  .help p { width: 100%; }
   .help button[hidden] { display: none; }
 
   dialog {
@@ -115,23 +130,25 @@
     thead button { font-size: 17px; }
     tbody th { font-size: 14px; }
     tbody td { height: 92px; }
+    .add { height: 84px; }
     .cls { height: 84px; font-size: 16px; border-radius: 8px; }
     .cls small { font-size: 14px; }
   }
-  @media print { section, .help, #toast { display: none; } .on { background: none; } .cls { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
+  @media print { section, .help, #toast, h1 svg { display: none; } .on { background: none; } .cls { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
 </style>
 </head>
 <body>
 <main>
-  <h1>1월 수업 시간표</h1>
+  <h1><button type="button" id="titleBtn" title="제목 수정"><span id="title">1월 수업 시간표</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1-5L16.5 3.5l4 4L9 19z"/></svg></button></h1>
   <table>
     <colgroup><col class="time"><col span="7"></colgroup>
     <thead><tr id="days"></tr></thead>
     <tbody id="grid"></tbody>
   </table>
   <div class="help">
-    <span>눌러서 수정·색·삭제, <span id="how">길게 눌러</span> 끌어서 이동</span>
+    <button id="addBtn" type="button">+ 과목 추가</button>
     <button id="reset" type="button" hidden>처음 상태로</button>
+    <p>과목을 누르면 수정, <span id="how">길게 눌러</span> 끌면 이동, 빈칸을 누르면 추가</p>
   </div>
   <section aria-live="polite">
     <h2 id="dayName"></h2>
@@ -152,6 +169,17 @@
     <div class="acts">
       <button type="button" id="edDelete">삭제</button>
       <button type="button" id="edCancel">취소</button>
+      <button value="save" id="edSave">저장</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="titleEditor" aria-labelledby="tiHead">
+  <form method="dialog" autocomplete="off">
+    <h2 id="tiHead">제목 수정</h2>
+    <label>제목 <input id="tiName" maxlength="40" required></label>
+    <div class="acts">
+      <button type="button" id="tiCancel">취소</button>
       <button value="save">저장</button>
     </div>
   </form>
@@ -200,10 +228,12 @@ let edits = {};
 try {
   const saved = JSON.parse(localStorage.getItem(KEY)) || {};
   for (const [id, e] of Object.entries(saved)) {
-    if (base[id] && (!e.day || DAYS.includes(e.day)) && (e.slot === undefined || SLOTS[e.slot])) edits[id] = e;
+    if (!base[id] && !(id[0] === "+" && typeof e.name === "string" && e.day && SLOTS[e.slot])) continue;
+    if ((!e.day || DAYS.includes(e.day)) && (e.slot === undefined || SLOTS[e.slot])) edits[id] = e;
   }
 } catch {}
-const classes = () => Object.entries(base).map(([id, c]) => {
+// 직접 추가한 과목은 id가 "+"로 시작하고, 내용 전체를 edits에 담는다.
+const classes = () => [...Object.entries(base), ...Object.keys(edits).filter(id => !base[id]).map(id => [id, edits[id]])].map(([id, c]) => {
   const m = { sub: "", ...c, ...edits[id], id };
   if (edits[id]?.name) m.todo = false;
   m.hue = String(COLORS[m.color] ? m.color : HUES[m.name] ?? HUES[c.name] ?? "gray");
@@ -212,6 +242,10 @@ const classes = () => Object.entries(base).map(([id, c]) => {
 const at = (day, slot) => classes().filter(c => c.day === day && c.slot === slot);
 function change(id, values) {
   const e = { ...edits[id], ...values };
+  if (!base[id]) {
+    if (e.gone) delete edits[id]; else edits[id] = e;
+    return;
+  }
   for (const k in e) if (e[k] === (base[id][k] ?? "")) delete e[k];
   if (Object.keys(e).length) edits[id] = e; else delete edits[id];
 }
@@ -222,6 +256,14 @@ function move(id, day, slot) {
   const there = at(day, slot);
   change(id, { day, slot });
   there.forEach(o => change(o.id, { day: c.day, slot: c.slot }));
+}
+const TITLE_KEY = "timetable-title-v1", baseTitle = document.title;
+let title = baseTitle;
+try { title = localStorage.getItem(TITLE_KEY) || baseTitle; } catch {}
+function setTitle(t) {
+  title = t || baseTitle;
+  try { title === baseTitle ? localStorage.removeItem(TITLE_KEY) : localStorage.setItem(TITLE_KEY, title); } catch {}
+  draw();
 }
 function save() {
   hideToast();
@@ -260,6 +302,13 @@ function draw() {
         if (c.sub) box.append(el("small", "", c.sub));
         td.append(box);
       }
+      if (!td.firstChild) {
+        const add = el("button", "add", "+");
+        add.type = "button";
+        add.tabIndex = -1;
+        add.setAttribute("aria-label", `${d}요일 ${SLOTS[i].join("–")}에 과목 추가`);
+        td.append(add);
+      }
       return td;
     }));
     return tr;
@@ -274,7 +323,8 @@ function draw() {
     li.append(el("time", "", SLOTS[c.slot].join("–")), body);
     return li;
   }) : [el("li", "", "수업 없음")]));
-  $("reset").hidden = !Object.keys(edits).length;
+  $("title").textContent = document.title = title;
+  $("reset").hidden = !Object.keys(edits).length && title === baseTitle;
 }
 
 // ── 눌러서 수정 ──
@@ -295,20 +345,44 @@ $("edColors").append(...Object.entries(COLORS).sort((a, b) => (a[0] === "gray") 
 }));
 const color = () => editor.querySelector("input[name=color]:checked").value;
 let openedColor = "";
-$("grid").addEventListener("click", e => {
-  const box = e.target.closest(".cls");
-  if (!box || justDragged) return;
-  const c = classes().find(c => c.id === box.dataset.id);
-  editing = c.id;
+function openEditor(id, c) {
+  editing = id;
+  $("edTitle").textContent = id ? "수업 수정" : "과목 추가";
+  $("edSave").textContent = id ? "저장" : "추가";
+  $("edDelete").hidden = !id;
   $("edName").value = c.todo ? "" : c.name;
   $("edSub").value = c.todo ? "" : c.sub;
   $("edDay").value = c.day;
   $("edSlot").value = c.slot;
   openedColor = c.hue;
   editor.querySelector(`input[name=color][value="${c.hue}"]`).checked = true;
+  $("edName").setCustomValidity("");
+  checkSpot();
   editor.returnValue = "";
   editor.showModal();
   $("edName").select();
+}
+// 새 과목은 빈칸에만 넣을 수 있다. (기존 과목은 서로 자리를 바꾼다)
+function checkSpot() {
+  const taken = !editing && at($("edDay").value, +$("edSlot").value).length;
+  $("edSlot").setCustomValidity(taken ? "이미 과목이 있는 칸이에요. 다른 시간을 골라 주세요." : "");
+}
+$("edDay").onchange = $("edSlot").onchange = checkSpot;
+function openAdd(day, slot) {
+  const used = classes().map(c => c.hue);
+  const count = h => used.filter(u => u === h).length;
+  const hue = Object.keys(COLORS).filter(h => h !== "gray").sort((a, b) => count(a) - count(b))[0];
+  openEditor(null, { name: "", sub: "", day, slot, hue });
+}
+$("addBtn").onclick = () => {
+  const free = [selected, ...DAYS].flatMap(d => SLOTS.map((_, i) => [d, i])).find(([d, i]) => !at(d, i).length);
+  openAdd(...(free || [selected, 0]));
+};
+$("grid").addEventListener("click", e => {
+  if (justDragged) return;
+  const box = e.target.closest(".cls"), add = e.target.closest(".add");
+  if (box) openEditor(box.dataset.id, classes().find(c => c.id === box.dataset.id));
+  else if (add) openAdd(add.parentNode.dataset.day, +add.parentNode.dataset.slot);
 });
 $("edName").oninput = () => $("edName").setCustomValidity($("edName").value.trim() ? "" : "과목명을 적어 주세요");
 $("edCancel").onclick = () => editor.close();
@@ -328,18 +402,39 @@ function remove(id) {
 $("undo").onclick = () => { edits = beforeDelete; save(); };
 editor.addEventListener("click", e => { if (e.target === editor) editor.close(); });
 editor.addEventListener("close", () => {
-  const id = editing;
-  if (editor.returnValue === "save") {
+  let id = editing;
+  if (editor.returnValue === "save" && !id) {
+    const name = $("edName").value.trim(), same = classes().find(c => c.name === name);
+    id = "+" + Date.now().toString(36);
+    change(id, {
+      name, sub: $("edSub").value.trim(), day: $("edDay").value, slot: +$("edSlot").value,
+      // 색을 직접 고르지 않았으면 같은 이름의 과목과 같은 색을 쓴다.
+      color: color() !== openedColor ? color() : same?.hue ?? String(HUES[name] ?? openedColor),
+    });
+    save();
+  } else if (editor.returnValue === "save") {
     change(id, { name: $("edName").value.trim(), sub: $("edSub").value.trim() });
     if (color() !== openedColor) change(id, { color: color() });
     move(id, $("edDay").value, +$("edSlot").value);
     save();
   }
-  document.querySelector(`[data-id="${id}"]`)?.focus({ preventScroll: true });
+  (id ? document.querySelector(`[data-id="${id}"]`) : $("addBtn"))?.focus({ preventScroll: true });
 });
 $("reset").onclick = () => {
-  if (confirm("고친 내용을 모두 지우고 처음 시간표로 되돌릴까요?")) { edits = {}; save(); }
+  if (confirm("고친 내용을 모두 지우고 처음 시간표로 되돌릴까요?")) { edits = {}; setTitle(""); save(); }
 };
+
+// ── 제목 수정 ──
+const titleEditor = $("titleEditor");
+$("titleBtn").onclick = () => {
+  $("tiName").value = title;
+  titleEditor.returnValue = "";
+  titleEditor.showModal();
+  $("tiName").select();
+};
+$("tiCancel").onclick = () => titleEditor.close();
+titleEditor.addEventListener("click", e => { if (e.target === titleEditor) titleEditor.close(); });
+titleEditor.addEventListener("close", () => { if (titleEditor.returnValue === "save") setTitle($("tiName").value.trim()); });
 
 // ── 끌어서 이동 (마우스는 바로, 터치는 길게 눌러서) ──
 let drag = null, justDragged = false;
